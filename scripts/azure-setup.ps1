@@ -76,6 +76,14 @@ else {
         --image mcr.microsoft.com/dotnet/samples:aspnetapp --ingress external --target-port 8080 | Out-Null
 }
 
+# An app made when images lived in Azure Container Registry still lists that registry, and every update can hang
+# trying to sign in to it. Images come from ghcr.io now, so take any such registry off the app.
+$oldRegistries = Invoke-Cli az containerapp registry list -n $App -g $ResourceGroup --query "[?ends_with(server, '.azurecr.io')].server" -o tsv
+foreach ($server in ($oldRegistries -split "`n" | Where-Object { $_ })) {
+    Say "Removing the old registry $server from $App"
+    Invoke-Cli az containerapp registry remove -n $App -g $ResourceGroup --server $server | Out-Null
+}
+
 Say "Sizing $App to $Cpu CPU and $Memory memory"
 Invoke-Cli az containerapp update -n $App -g $ResourceGroup --cpu $Cpu --memory $Memory | Out-Null
 

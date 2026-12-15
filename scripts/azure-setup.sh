@@ -47,6 +47,13 @@ else
     --image mcr.microsoft.com/dotnet/samples:aspnetapp --ingress external --target-port 8080 >/dev/null
 fi
 
+# An app made when images lived in Azure Container Registry still lists that registry, and every update can hang
+# trying to sign in to it. Images come from ghcr.io now, so take any such registry off the app.
+for SERVER in $(az containerapp registry list -n "$APP" -g "$RG" --query "[?ends_with(server, '.azurecr.io')].server" -o tsv); do
+  say "Removing the old registry $SERVER from $APP"
+  az containerapp registry remove -n "$APP" -g "$RG" --server "$SERVER" >/dev/null
+done
+
 say "Sizing $APP to $CPU CPU and $MEMORY memory"
 az containerapp update -n "$APP" -g "$RG" --cpu "$CPU" --memory "$MEMORY" >/dev/null
 
