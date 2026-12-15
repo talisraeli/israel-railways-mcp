@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>IsraelRailMcp</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="IsraelRailMcp.Tests" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <EmbeddedResource Include="Data\stations.json" LogicalName="stations.json" />
+  </ItemGroup>
+
+</Project>

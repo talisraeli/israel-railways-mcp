@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Restore
+        run: dotnet restore IsraelRailMcp.slnx
+
+      - name: Build
+        run: dotnet build IsraelRailMcp.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test IsraelRailMcp.slnx -c Release --no-build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t israel-railways-mcp .
+
+  # Deploys main to Azure Container Apps after build, tests and the image build pass.
+  # Skipped until the AZURE_* repository variables are set (see README, section 4).
+  deploy:
+    needs: [build, docker]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      vars.AZURE_CONTAINER_APP != '' && vars.AZURE_RESOURCE_GROUP != '' && vars.AZURE_ACR_NAME != ''
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # OIDC sign-in to Azure, no stored password
+      contents: read
+    concurrency:
+      group: deploy-azure
+      cancel-in-progress: false
+    env:
+      APP: ${{ vars.AZURE_CONTAINER_APP }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      ACR: ${{ vars.AZURE_ACR_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and push image
+        run: |
+          az acr login --name "$ACR"
+          # AcrPush can push but can't read the registry resource, so don't az acr show it
+          LOGIN_SERVER="$ACR.azurecr.io"
+          IMAGE="$LOGIN_SERVER/israel-railways-mcp:${GITHUB_SHA}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy to Container Apps
+        run: |
+          az config set extension.use_dynamic_install=yes_without_prompt
+          az containerapp update -n "$APP" -g "$RG" --image "$IMAGE"
+
+      - name: Health check
+        run: |
+          FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
+          for i in $(seq 1 12); do
+            if curl -fsS "https://$FQDN/health"; then echo; echo "Healthy: https://$FQDN"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::/health did not answer after 2 minutes"
+          exit 1
