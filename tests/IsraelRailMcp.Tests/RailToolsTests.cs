@@ -154,6 +154,26 @@ public sealed class RailToolsTests
     }
 
     [Test]
+    public async Task FindTrains_ErrorWithAListOfMessages_KeepsTheApisText()
+    {
+        (RailTools tools, _) = Make((_, _) => (HttpStatusCode.OK, """{"result":null,"message":["date must be a valid date"]}"""));
+
+        JsonNode result = Parse(await tools.FindTrains("3700", "2100"));
+
+        Assert.That(Str(result["error"]), Does.Contain("date must be a valid date"));
+    }
+
+    [Test]
+    public async Task FindTrains_AnswerThatIsNotAnObject_IsAClearError()
+    {
+        (RailTools tools, _) = Make((_, _) => (HttpStatusCode.OK, """["unexpected"]"""));
+
+        JsonNode result = Parse(await tools.FindTrains("3700", "2100"));
+
+        Assert.That(Str(result["error"]), Does.Contain("no trains list"));
+    }
+
+    [Test]
     public async Task GetServiceUpdates_KeepsNetworkWideOnes_AndTheOnesForTheAskedStation()
     {
         string updates = new JsonObject
