@@ -84,9 +84,14 @@ jobs:
         timeout-minutes: 10
         run: |
           for i in $(seq 1 48); do
-            read -r STATE LATEST READY < <(az containerapp show -n "$APP" -g "$RG" \
-              --query "[properties.provisioningState, properties.latestRevisionName, properties.latestReadyRevisionName]" -o tsv | tr '\n' ' ')
-            IMAGE_IN_REVISION=$(az containerapp revision show -n "$APP" -g "$RG" --revision "$LATEST" --query "properties.template.containers[0].image" -o tsv)
+            # One line per value; join them with | so an empty value keeps its place, and a here-string so read gets
+            # a final newline (read fails at end of input without one, and the step runs with bash -e).
+            IFS='|' read -r STATE LATEST READY <<< "$(az containerapp show -n "$APP" -g "$RG" \
+              --query "[properties.provisioningState, properties.latestRevisionName, properties.latestReadyRevisionName]" -o tsv | paste -sd '|')"
+            IMAGE_IN_REVISION=""
+            if [ -n "$LATEST" ]; then
+              IMAGE_IN_REVISION=$(az containerapp revision show -n "$APP" -g "$RG" --revision "$LATEST" --query "properties.template.containers[0].image" -o tsv || true)
+            fi
             echo "provisioning=$STATE latest=$LATEST ready=$READY image=$IMAGE_IN_REVISION"
             if [ "$IMAGE_IN_REVISION" = "$IMAGE" ] && [ "$READY" = "$LATEST" ]; then echo "Revision $LATEST is ready"; exit 0; fi
             # A Failed state left over from an earlier deploy can show before this update starts, so give it a moment.
