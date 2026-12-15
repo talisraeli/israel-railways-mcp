@@ -74,7 +74,7 @@ jobs:
       - name: Deploy to Container Apps
         run: |
           az config set extension.use_dynamic_install=yes_without_prompt
-          az containerapp update -n "$APP" -g "$RG" --image "$IMAGE"
+          az containerapp update -n "$APP" -g "$RG" --image "$IMAGE" --cpu 0.25 --memory 0.5Gi
 
       - name: Health check
         run: |

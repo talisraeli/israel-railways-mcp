@@ -17,6 +17,8 @@ APP="${APP:-israel-railways-mcp}"
 RG="${RG:-technion-mcp-rg}"
 LOCATION="${LOCATION:-germanywestcentral}"
 GH_IDENTITY="${GH_IDENTITY:-technion-mcp-github}"
+CPU="${CPU:-0.25}"
+MEMORY="${MEMORY:-0.5Gi}"
 
 say() { printf '\n==> %s\n' "$*"; }
 
@@ -37,6 +39,9 @@ else
     --environment "$ENV_NAME" --registry-server "$ACR.azurecr.io" \
     --source . --ingress external --target-port 8080
 fi
+
+say "Sizing $APP to $CPU CPU and $MEMORY memory"
+az containerapp update -n "$APP" -g "$RG" --cpu "$CPU" --memory "$MEMORY" >/dev/null
 
 say "Letting GitHub Actions deploy $REPO"
 APP_ID="$(az ad app list --display-name "$GH_IDENTITY" --query "[0].appId" -o tsv)"
