@@ -34,8 +34,10 @@ internal static class ToolRunner
         {
             return Json.Write(new { error = $"Couldn't reach Better Rail's API: {ex.Message}" });
         }
-        catch (TaskCanceledException)
+        catch (TaskCanceledException ex) when (ex.InnerException is TimeoutException)
         {
+            // HttpClient reports its own timeout this way. Any other cancellation comes from the client's token and
+            // is left to end the call as cancelled.
             return Json.Write(new { error = "Better Rail's API took too long to answer. Try again in a moment." });
         }
     }

@@ -203,6 +203,29 @@ public sealed class RailToolsTests
     }
 
     [Test]
+    public async Task FindTrains_CancelledByTheClient_IsNotReportedAsATimeout()
+    {
+        using CancellationTokenSource cts = new();
+        (RailTools tools, _) = Make((_, _) =>
+        {
+            cts.Cancel();
+            return (HttpStatusCode.BadGateway, """{"error":"x"}""");
+        });
+
+        OperationCanceledException? caught = null;
+        try
+        {
+            await tools.FindTrains("3700", "2100", ct: cts.Token);
+        }
+        catch (OperationCanceledException ex)
+        {
+            caught = ex;
+        }
+
+        Assert.That(caught, Is.Not.Null);
+    }
+
+    [Test]
     public async Task FindTrains_SameStationBothEnds_IsRefused()
     {
         (RailTools tools, FakeApi api) = Make((_, _) => (HttpStatusCode.OK, Day));
