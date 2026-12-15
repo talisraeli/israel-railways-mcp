@@ -56,7 +56,7 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
         [Description("Origin. " + StationHelp)] string from,
         [Description("Destination. " + StationHelp)] string to,
         [Description("Date as yyyy-MM-dd, Israel time. Default today.")] string? date = null,
-        [Description("Time as HH:mm (24h), Israel time. Default now when the date is today, otherwise 00:00.")] string? time = null,
+        [Description("Time as HH:mm (24h), Israel time. Default now when the date is today, otherwise 00:00. Required with arriveBy.")] string? time = null,
         [Description("True to get the last journeys arriving by the time, instead of the next ones leaving after it.")] bool arriveBy = false,
         [Description("Optional station to change trains at. " + StationHelp)] string? via = null,
         [Description("How many journeys to return, 1 to 30. Default 8.")] int limit = 8,
@@ -74,9 +74,15 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
 
         var viaStation = string.IsNullOrWhiteSpace(via) ? null : catalog.Resolve(via);
 
+        var asked = ParseTime(time);
+        if (arriveBy && asked is null)
+        {
+            return Error("arriveBy needs the time to arrive by, as HH:mm (Israel time).");
+        }
+
         var now = clock.Now;
         var day = ParseDate(date) ?? DateOnly.FromDateTime(now);
-        var at = ParseTime(time) ?? (day == DateOnly.FromDateTime(now) ? TimeOnly.FromDateTime(now) : TimeOnly.MinValue);
+        var at = asked ?? (day == DateOnly.FromDateTime(now) ? TimeOnly.FromDateTime(now) : TimeOnly.MinValue);
         var wanted = day.ToDateTime(at);
         var count = Math.Clamp(limit, 1, 30);
 

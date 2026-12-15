@@ -82,6 +82,17 @@ public sealed class RailToolsTests
     }
 
     [Test]
+    public async Task FindTrains_ArriveByWithoutATime_AsksForOne()
+    {
+        (RailTools tools, FakeApi api) = Make((_, _) => (HttpStatusCode.OK, Day));
+
+        JsonNode result = Parse(await tools.FindTrains("3700", "2100", date: "2026-12-16", arriveBy: true));
+
+        Assert.That(Str(result["error"]), Does.Contain("arriveBy needs the time"));
+        Assert.That(api.Calls, Is.Empty);
+    }
+
+    [Test]
     public async Task FindTrains_DayWithNoService_LooksAheadAndSaysSo()
     {
         (RailTools tools, FakeApi api) = Make((_, body) =>
