@@ -100,8 +100,10 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
                 lang,
                 ct);
 
+            // Pick by when trains are expected, not when they're timetabled: a train running late is still there to
+            // catch, and may no longer arrive in time.
             var all = Json.Items(travels)
-                .Select(t => (Travel: t, Dep: Json.LocalTime(t["departureTime"]), Arr: Json.LocalTime(t["arrivalTime"])))
+                .Select(t => (Travel: t, Dep: Json.LocalTime(t["departureTime"])?.AddMinutes(Delay(t, lastTrain: false)), Arr: Json.LocalTime(t["arrivalTime"])?.AddMinutes(Delay(t, lastTrain: true))))
                 .Where(t => t.Dep is not null && t.Arr is not null)
                 .ToList();
 
@@ -308,6 +310,19 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
             }).ToList()
         };
     });
+
+    // A journey's live delay in minutes, from its first or last train's position; 0 when unknown.
+    private static int Delay(JsonNode travel, bool lastTrain)
+    {
+        var trains = Json.Items(travel["trains"]).ToList();
+        if (trains.Count == 0)
+        {
+            return 0;
+        }
+
+        var train = lastTrain ? trains[^1] : trains[0];
+        return Json.Int(train["trainPosition"]?["calcDiffMinutes"]) ?? 0;
+    }
 
     private static int? Platform(JsonNode? node) => Json.Int(node) is int p && p > 0 ? p : null;
 
