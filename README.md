@@ -140,15 +140,6 @@ From then on, the `deploy` job in `.github/workflows/ci.yml` runs after build, t
 > [!IMPORTANT]
 > A new `ghcr.io` package is private, so Azure can't pull it and the first deploy fails. Open the package's **Package settings**, change its visibility to **Public**, and run `gh run rerun --failed`.
 
-If the app used to pull from Azure Container Registry, take that registry off the app before the first `ghcr.io` deploy, so Azure doesn't keep trying to sign in to it. Running the setup script again does this for you, or by hand:
-
-```bash
-az containerapp registry list -n israel-railways-mcp -g israel-railways-mcp-rg -o table
-az containerapp registry remove -n israel-railways-mcp -g israel-railways-mcp-rg --server YOUR_ACR.azurecr.io
-```
-
-The deploy starts the update without waiting for Azure, then waits up to 10 minutes for a ready revision that runs the new image. If none comes, it fails and prints the app's revisions and registries.
-
 Check it: `curl https://YOUR_FQDN/health` should print `"ok"`, and then call `find_trains` once from the Inspector. If timetable calls answer with a web page instead of data, the rail API is turning away that region; run it from your own computer (section 2) instead.
 
 > [!NOTE]
