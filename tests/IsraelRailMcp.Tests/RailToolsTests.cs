@@ -68,6 +68,35 @@ public sealed class RailToolsTests
     }
 
     [Test]
+    public async Task FindTrains_ALateTrainNotYetGone_IsStillListed()
+    {
+        string day = Search(
+            Travel(Train(201, 3700, 2100, "2026-12-15T07:55:00", "2026-12-15T09:00:00", delay: 10)),
+            Travel(Train(203, 3700, 2100, "2026-12-15T08:30:00", "2026-12-15T09:35:00")));
+        (RailTools tools, _) = Make((_, _) => (HttpStatusCode.OK, day));
+
+        JsonNode result = Parse(await tools.FindTrains("3700", "2100"));
+
+        JsonArray journeys = result["journeys"]!.AsArray();
+        Assert.That(journeys, Has.Count.EqualTo(2));
+        Assert.That(Str(journeys[0]!["departs"]), Is.EqualTo("2026-12-15 07:55"));
+        Assert.That(journeys[0]!["delayMinutes"]!.GetValue<int>(), Is.EqualTo(10));
+    }
+
+    [Test]
+    public async Task FindTrains_ArriveBy_LeavesOutALateTrainThatNoLongerMakesIt()
+    {
+        string day = Search(
+            Travel(Train(299, 3700, 2100, "2026-12-15T07:50:00", "2026-12-15T08:55:00")),
+            Travel(Train(301, 3700, 2100, "2026-12-15T08:20:00", "2026-12-15T09:25:00", delay: 10)));
+        (RailTools tools, _) = Make((_, _) => (HttpStatusCode.OK, day));
+
+        JsonNode result = Parse(await tools.FindTrains("3700", "2100", time: "09:30", arriveBy: true));
+
+        Assert.That(result["journeys"]!.AsArray().Select(j => Str(j!["departs"])), Is.EqualTo(new[] { "2026-12-15 07:50" }));
+    }
+
+    [Test]
     public async Task FindTrains_ViaAndLanguage_GoToTheApi_AndNamesComeBackInThatLanguage()
     {
         (RailTools tools, FakeApi api) = Make((_, _) => (HttpStatusCode.OK, Day));
