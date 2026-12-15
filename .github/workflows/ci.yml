@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
@@ -33,11 +34,11 @@ jobs:
         run: docker build -t israel-railways-mcp .
 
   # Deploys main to Azure Container Apps after build, tests and the image build pass.
-  # Skipped until the AZURE_* repository variables are set (see README, section 4).
+  # Skipped until the AZURE_* repository variables are set (see README, section 3).
   deploy:
     needs: [build, docker]
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' &&
       vars.AZURE_CONTAINER_APP != '' && vars.AZURE_RESOURCE_GROUP != '' && vars.AZURE_ACR_NAME != ''
     runs-on: ubuntu-latest
     permissions:

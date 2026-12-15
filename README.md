@@ -111,35 +111,31 @@ In stdio mode the MCP messages go over stdout and the logs go to stderr.
 
 To use it from Claude on the web or on your phone, the server needs a public `https` address. Container Apps gives you one, scales to zero, and its free monthly grant easily covers one person's use.
 
+### 🔁 One-time setup, then every push to main deploys
+
+`scripts/azure-setup.sh` does the whole setup once. Run it from the repository root with `az` and `gh` signed in:
+
 ```bash
 az login
-az group create -n israel-railways-mcp-rg -l germanywestcentral
-
-# Builds the Dockerfile in the cloud and creates the app with public HTTPS ingress
-az containerapp up -n israel-railways-mcp -g israel-railways-mcp-rg -l germanywestcentral \
-  --source . --ingress external --target-port 8080
-
-# Your address
-az containerapp show -n israel-railways-mcp -g israel-railways-mcp-rg --query properties.configuration.ingress.fqdn -o tsv
+gh auth login
+./scripts/azure-setup.sh
 ```
+
+It reuses what [technion-mcp](https://github.com/talisraeli/technion-mcp#-deploy-on-every-push-to-main-github-actions) already created in `technion-mcp-rg` (the container registry, the Container Apps environment and the `technion-mcp-github` identity), so the only new resource is this app. It:
+
+1. Creates the `israel-railways-mcp` container app with public HTTPS ingress, building the Dockerfile in the cloud.
+2. Trusts pushes to `main` of this repo through OpenID Connect, so GitHub stores no Azure password.
+3. Gives that identity `AcrPush` on the registry and `Contributor` on this app only.
+4. Sets the repository's secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) and variables (`AZURE_CONTAINER_APP`, `AZURE_RESOURCE_GROUP`, `AZURE_ACR_NAME`).
+
+Running it again is safe: it skips whatever already exists. To use other names, set them first, for example `RG=my-rg APP=my-app ./scripts/azure-setup.sh` (also `LOCATION`, `ACR`, `ENV_NAME`, `GH_IDENTITY`, `REPO`).
+
+From then on, the `deploy` job in `.github/workflows/ci.yml` runs after build, tests and the image build pass on `main`: it pushes the image to the registry, points the container app at it and checks `/health`. To deploy without a new commit, run the workflow by hand: `gh workflow run CI --ref main`.
 
 Check it: `curl https://YOUR_FQDN/health` should print `"ok"`, and then call `find_trains` once from the Inspector. If timetable calls answer with a web page instead of data, the rail API is turning away that region; run it from your own computer (section 2) instead.
 
 > [!NOTE]
 > The endpoint has no access key, because everything it serves is public timetable data. Anyone who finds the address can use it, so keep the address to yourself if you don't want to share your Azure quota.
-
-### 🔁 Deploy on every push to main (GitHub Actions)
-
-The `deploy` job in `.github/workflows/ci.yml` works exactly as in [technion-mcp](https://github.com/talisraeli/technion-mcp#-deploy-on-every-push-to-main-github-actions): after build, tests and the image build pass, it pushes the image to your Azure Container Registry, points the container app at it and checks `/health`. It signs in to Azure with OpenID Connect and is skipped until these are set in **Settings > Secrets and variables > Actions**:
-
-| Kind | Name | Value |
-|---|---|---|
-| Secret | `AZURE_CLIENT_ID` | The app registration trusted for pushes to `main` of this repo |
-| Secret | `AZURE_TENANT_ID` | `az account show --query tenantId -o tsv` |
-| Secret | `AZURE_SUBSCRIPTION_ID` | `az account show --query id -o tsv` |
-| Variable | `AZURE_CONTAINER_APP` | e.g. `israel-railways-mcp` |
-| Variable | `AZURE_RESOURCE_GROUP` | e.g. `israel-railways-mcp-rg` |
-| Variable | `AZURE_ACR_NAME` | The registry name, without `.azurecr.io` |
 
 Any Docker host works too: `docker build -t israel-railways-mcp . && docker run -p 8080:8080 israel-railways-mcp`.
 
@@ -169,6 +165,7 @@ src/
   Tools/ToolRunner.cs             turns failures into a readable error field
   Tools/Json.cs                   loose JSON reading, compact JSON writing, HTML to text
 tests/IsraelRailMcp.Tests/        NUnit tests against a fake API (no network)
+scripts/azure-setup.sh            one-time Azure setup for the CI deploy job
 Dockerfile
 ```
 
