@@ -97,6 +97,37 @@ public sealed class RailToolsTests
     }
 
     [Test]
+    public async Task FindTrains_ArriveBy_NothingInTimeThatDay_GivesTheLastTrainsOfTheDayBefore()
+    {
+        string saturday = Search(Travel(Train(9, 3700, 2100, "2026-12-19T20:30:00", "2026-12-19T21:35:00")));
+        string friday = Search(
+            Travel(Train(7, 3700, 2100, "2026-12-18T13:00:00", "2026-12-18T14:05:00")),
+            Travel(Train(8, 3700, 2100, "2026-12-18T14:00:00", "2026-12-18T15:05:00")));
+        (RailTools tools, FakeApi api) = Make((_, body) => (HttpStatusCode.OK, Str(JsonNode.Parse(body!)!["date"]) == "2026-12-19" ? saturday : friday));
+
+        JsonNode result = Parse(await tools.FindTrains("3700", "2100", date: "2026-12-19", time: "10:00", arriveBy: true));
+
+        Assert.That(api.Calls, Has.Count.EqualTo(2));
+        Assert.That(Str(JsonNode.Parse(api.Calls[1].Body!)!["date"]), Is.EqualTo("2026-12-18"));
+        Assert.That(Str(result["note"]), Does.Contain("2026-12-18"));
+        Assert.That(
+            result["journeys"]!.AsArray().Select(j => Str(j!["departs"])),
+            Is.EqualTo(new[] { "2026-12-18 13:00", "2026-12-18 14:00" }));
+    }
+
+    [Test]
+    public async Task FindTrains_ArriveBy_DoesNotLookBackToDaysThatHavePassed()
+    {
+        (RailTools tools, FakeApi api) = Make((_, _) => (HttpStatusCode.OK, Day));
+
+        JsonNode result = Parse(await tools.FindTrains("3700", "2100", time: "06:00", arriveBy: true));
+
+        Assert.That(api.Calls, Has.Count.EqualTo(1));
+        Assert.That(result["journeys"]!.AsArray(), Is.Empty);
+        Assert.That(Str(result["note"]), Does.Contain("arrives at 08:15"));
+    }
+
+    [Test]
     public async Task FindTrains_AfterTheLastTrain_SaysSoWithoutJumpingDays()
     {
         (RailTools tools, FakeApi api) = Make((_, _) => (HttpStatusCode.OK, Day));
