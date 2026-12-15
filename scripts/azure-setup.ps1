@@ -7,9 +7,10 @@ One-time Azure setup for the deploy job in .github/workflows/ci.yml.
 Creates the container app, lets GitHub Actions deploy it with OpenID Connect (no password stored in GitHub),
 and sets the repository's AZURE_* secrets and variables. After this, every push to main deploys.
 
-By default it reuses technion-mcp's resource group, container registry and Container Apps environment, so nothing
-new is billed apart from the app itself (which scales to zero). It gets its own GitHub Actions identity,
-israel-railways-mcp-github, so this repo can only deploy this app. Running it again skips what already exists.
+Everything lives in its own resource group, israel-railways-mcp-rg: a Basic container registry (the one part with a
+fixed monthly price), a Container Apps environment, and the app itself (which scales to zero). It gets its own
+GitHub Actions identity, israel-railways-mcp-github, so this repo can only deploy this app. Running it again skips
+whatever already exists.
 
 The same steps as scripts/azure-setup.sh, for PowerShell 7 on Windows, macOS or Linux.
 
@@ -25,12 +26,12 @@ az login; gh auth login
 param(
     [string] $Repo = 'talisraeli/israel-railways-mcp',
     [string] $App = 'israel-railways-mcp',
-    [string] $ResourceGroup = 'technion-mcp-rg',
+    [string] $ResourceGroup = 'israel-railways-mcp-rg',
     [string] $Location = 'germanywestcentral',
     [string] $GhIdentity = 'israel-railways-mcp-github',
     [string] $Cpu = '0.25',
     [string] $Memory = '0.5Gi',
-    # Found in the resource group when left empty.
+    # Found in the resource group, or created, when left empty.
     [string] $Acr = '',
     [string] $EnvironmentName = ''
 )
@@ -52,11 +53,31 @@ foreach ($tool in 'az', 'gh') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool isn't installed or isn't on PATH." }
 }
 
-Say "Checking the shared resources in $ResourceGroup"
+Say "Resource group $ResourceGroup"
+if ((Invoke-Cli az group exists -n $ResourceGroup) -ne 'true') {
+    Invoke-Cli az group create -n $ResourceGroup -l $Location | Out-Null
+}
+
+Say 'Container registry'
 if (-not $Acr) { $Acr = Invoke-Cli az acr list -g $ResourceGroup --query '[0].name' -o tsv }
+if (-not $Acr) {
+    # Registry names are global, so add a random number if someone else has the plain one.
+    $Acr = 'israelrailwaysmcp'
+    if ((Invoke-Cli az acr check-name -n $Acr --query nameAvailable -o tsv) -ne 'true') {
+        $Acr = "israelrailwaysmcp$(Get-Random -Minimum 1000 -Maximum 10000)"
+    }
+}
+& az acr show -n $Acr -g $ResourceGroup --query name -o tsv *> $null
+if ($LASTEXITCODE -ne 0) {
+    Invoke-Cli az acr create -n $Acr -g $ResourceGroup -l $Location --sku Basic | Out-Null
+}
+
+Say 'Container Apps environment'
 if (-not $EnvironmentName) { $EnvironmentName = Invoke-Cli az containerapp env list -g $ResourceGroup --query '[0].name' -o tsv }
-if (-not $Acr -or -not $EnvironmentName) {
-    throw "No container registry or Container Apps environment in $ResourceGroup. Pass -ResourceGroup (or -Acr and -EnvironmentName) and run again."
+if (-not $EnvironmentName) { $EnvironmentName = 'israel-railways-mcp-env' }
+& az containerapp env show -n $EnvironmentName -g $ResourceGroup --query name -o tsv *> $null
+if ($LASTEXITCODE -ne 0) {
+    Invoke-Cli az containerapp env create -n $EnvironmentName -g $ResourceGroup -l $Location | Out-Null
 }
 Write-Host "Registry: $Acr, environment: $EnvironmentName"
 

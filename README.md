@@ -125,12 +125,13 @@ gh auth login
 ./scripts/azure-setup.sh
 ```
 
-It reuses what [technion-mcp](https://github.com/talisraeli/technion-mcp#-deploy-on-every-push-to-main-github-actions) already created in `technion-mcp-rg` (the container registry and the Container Apps environment), so the only new resource that costs anything is this app. It:
+It puts everything in its own resource group, `israel-railways-mcp-rg`, so it shares nothing with [technion-mcp](https://github.com/talisraeli/technion-mcp) and can be deleted in one step. It:
 
-1. Creates the `israel-railways-mcp` container app with public HTTPS ingress, building the Dockerfile in the cloud, and sizes it to 0.25 CPU and 0.5 GiB memory (the smallest Container Apps size).
-2. Creates the `israel-railways-mcp-github` app registration and trusts pushes to `main` of this repo through OpenID Connect, so GitHub stores no Azure password. It's separate from technion-mcp's, so each repo can only deploy its own app.
-3. Gives that identity `AcrPush` on the registry and `Contributor` on this app only.
-4. Sets the repository's secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) and variables (`AZURE_CONTAINER_APP`, `AZURE_RESOURCE_GROUP`, `AZURE_ACR_NAME`).
+1. Creates the resource group, a Basic container registry and a Container Apps environment. The registry is the one part with a fixed monthly price; the rest is covered by the free grant at this size.
+2. Creates the `israel-railways-mcp` container app with public HTTPS ingress, building the Dockerfile in the cloud, and sizes it to 0.25 CPU and 0.5 GiB memory (the smallest Container Apps size).
+3. Creates the `israel-railways-mcp-github` app registration and trusts pushes to `main` of this repo through OpenID Connect, so GitHub stores no Azure password. It's its own identity, so this repo can only deploy this app.
+4. Gives that identity `AcrPush` on the registry and `Contributor` on this app only.
+5. Sets the repository's secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) and variables (`AZURE_CONTAINER_APP`, `AZURE_RESOURCE_GROUP`, `AZURE_ACR_NAME`).
 
 Running it again is safe: it skips whatever already exists. To use other names, pass them as parameters, for example `./scripts/azure-setup.ps1 -ResourceGroup my-rg -App my-app` (also `-Location`, `-Acr`, `-EnvironmentName`, `-GhIdentity`, `-Repo`, `-Cpu`, `-Memory`), or set `RG`, `APP`, `LOCATION`, `ACR`, `ENV_NAME`, `GH_IDENTITY`, `REPO`, `CPU` and `MEMORY` for the bash script. If you change the size, change it in the deploy step of `ci.yml` too.
 

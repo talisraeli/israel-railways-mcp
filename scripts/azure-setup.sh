@@ -4,9 +4,10 @@
 # Creates the container app, lets GitHub Actions deploy it with OpenID Connect (no password stored in GitHub),
 # and sets the repository's AZURE_* secrets and variables. After this, every push to main deploys.
 #
-# By default it reuses technion-mcp's resource group, container registry and Container Apps environment, so nothing
-# new is billed apart from the app itself (which scales to zero). It gets its own GitHub Actions identity,
-# israel-railways-mcp-github, so this repo can only deploy this app.
+# Everything lives in its own resource group, israel-railways-mcp-rg: a Basic container registry (the one part with a
+# fixed monthly price), a Container Apps environment, and the app itself (which scales to zero). It gets its own
+# GitHub Actions identity, israel-railways-mcp-github, so this repo can only deploy this app.
+# Running it again skips whatever already exists.
 #
 # On Windows, use scripts/azure-setup.ps1 instead; it does the same steps.
 #
@@ -17,7 +18,7 @@ set -euo pipefail
 
 REPO="${REPO:-talisraeli/israel-railways-mcp}"
 APP="${APP:-israel-railways-mcp}"
-RG="${RG:-technion-mcp-rg}"
+RG="${RG:-israel-railways-mcp-rg}"
 LOCATION="${LOCATION:-germanywestcentral}"
 GH_IDENTITY="${GH_IDENTITY:-israel-railways-mcp-github}"
 CPU="${CPU:-0.25}"
@@ -25,12 +26,29 @@ MEMORY="${MEMORY:-0.5Gi}"
 
 say() { printf '\n==> %s\n' "$*"; }
 
-say "Checking the shared resources in $RG"
+say "Resource group $RG"
+if [ "$(az group exists -n "$RG")" != "true" ]; then
+  az group create -n "$RG" -l "$LOCATION" >/dev/null
+fi
+
+say "Container registry"
 ACR="${ACR:-$(az acr list -g "$RG" --query "[0].name" -o tsv)}"
+if [ -z "$ACR" ]; then
+  # Registry names are global, so add a random number if someone else has the plain one.
+  ACR="israelrailwaysmcp"
+  if [ "$(az acr check-name -n "$ACR" --query nameAvailable -o tsv)" != "true" ]; then
+    ACR="israelrailwaysmcp$(( RANDOM % 9000 + 1000 ))"
+  fi
+fi
+if ! az acr show -n "$ACR" -g "$RG" --query name -o tsv >/dev/null 2>&1; then
+  az acr create -n "$ACR" -g "$RG" -l "$LOCATION" --sku Basic >/dev/null
+fi
+
+say "Container Apps environment"
 ENV_NAME="${ENV_NAME:-$(az containerapp env list -g "$RG" --query "[0].name" -o tsv)}"
-if [ -z "$ACR" ] || [ -z "$ENV_NAME" ]; then
-  echo "No container registry or Container Apps environment in $RG. Set RG (or ACR and ENV_NAME) and run again." >&2
-  exit 1
+ENV_NAME="${ENV_NAME:-israel-railways-mcp-env}"
+if ! az containerapp env show -n "$ENV_NAME" -g "$RG" --query name -o tsv >/dev/null 2>&1; then
+  az containerapp env create -n "$ENV_NAME" -g "$RG" -l "$LOCATION" >/dev/null
 fi
 echo "Registry: $ACR, environment: $ENV_NAME"
 
