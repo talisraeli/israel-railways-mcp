@@ -127,15 +127,18 @@ gh auth login
 
 It puts everything in its own resource group, `israel-railways-mcp-rg`, so it shares nothing with [technion-mcp](https://github.com/talisraeli/technion-mcp) and can be deleted in one step. It:
 
-1. Creates the resource group, a Basic container registry and a Container Apps environment. The registry is the one part with a fixed monthly price; the rest is covered by the free grant at this size.
-2. Creates the `israel-railways-mcp` container app with public HTTPS ingress, building the Dockerfile in the cloud, and sizes it to 0.25 CPU and 0.5 GiB memory (the smallest Container Apps size).
+1. Creates the resource group and a Container Apps environment. At this size the free grant covers it.
+2. Creates the `israel-railways-mcp` container app with public HTTPS ingress, starting from a sample image, and sizes it to 0.25 CPU and 0.5 GiB memory (the smallest Container Apps size).
 3. Creates the `israel-railways-mcp-github` app registration and trusts pushes to `main` of this repo through OpenID Connect, so GitHub stores no Azure password. It's its own identity, so this repo can only deploy this app.
-4. Gives that identity `AcrPush` on the registry and `Contributor` on this app only.
-5. Sets the repository's secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) and variables (`AZURE_CONTAINER_APP`, `AZURE_RESOURCE_GROUP`, `AZURE_ACR_NAME`).
+4. Gives that identity `Contributor` on this app only.
+5. Sets the repository's secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) and variables (`AZURE_CONTAINER_APP`, `AZURE_RESOURCE_GROUP`).
 
-Running it again is safe: it skips whatever already exists. To use other names, pass them as parameters, for example `./scripts/azure-setup.ps1 -ResourceGroup my-rg -App my-app` (also `-Location`, `-Acr`, `-EnvironmentName`, `-GhIdentity`, `-Repo`, `-Cpu`, `-Memory`), or set `RG`, `APP`, `LOCATION`, `ACR`, `ENV_NAME`, `GH_IDENTITY`, `REPO`, `CPU` and `MEMORY` for the bash script. If you change the size, change it in the deploy step of `ci.yml` too.
+Running it again is safe: it skips whatever already exists. To use other names, pass them as parameters, for example `./scripts/azure-setup.ps1 -ResourceGroup my-rg -App my-app` (also `-Location`, `-EnvironmentName`, `-GhIdentity`, `-Repo`, `-Cpu`, `-Memory`), or set `RG`, `APP`, `LOCATION`, `ENV_NAME`, `GH_IDENTITY`, `REPO`, `CPU` and `MEMORY` for the bash script. If you change the size, change it in the deploy step of `ci.yml` too.
 
-From then on, the `deploy` job in `.github/workflows/ci.yml` runs after build, tests and the image build pass on `main`: it pushes the image to the registry, points the container app at it and checks `/health`. To deploy without a new commit, run the workflow by hand: `gh workflow run CI --ref main`.
+From then on, the `deploy` job in `.github/workflows/ci.yml` runs after build, tests and the image build pass on `main`: it pushes the image to GitHub Container Registry (`ghcr.io`), points the container app at it and checks `/health`. To deploy without a new commit, run the workflow by hand: `gh workflow run CI --ref main`.
+
+> [!IMPORTANT]
+> A new `ghcr.io` package is private, so Azure can't pull it and the first deploy fails. Open the package's **Package settings**, change its visibility to **Public**, and run `gh run rerun --failed`.
 
 Check it: `curl https://YOUR_FQDN/health` should print `"ok"`, and then call `find_trains` once from the Inspector. If timetable calls answer with a web page instead of data, the rail API is turning away that region; run it from your own computer (section 2) instead.
 

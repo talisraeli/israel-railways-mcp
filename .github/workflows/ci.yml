@@ -39,18 +39,18 @@ jobs:
     needs: [build, docker]
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' &&
-      vars.AZURE_CONTAINER_APP != '' && vars.AZURE_RESOURCE_GROUP != '' && vars.AZURE_ACR_NAME != ''
+      vars.AZURE_CONTAINER_APP != '' && vars.AZURE_RESOURCE_GROUP != ''
     runs-on: ubuntu-latest
     permissions:
       id-token: write # OIDC sign-in to Azure, no stored password
       contents: read
+      packages: write # push the image to ghcr.io
     concurrency:
       group: deploy-azure
       cancel-in-progress: false
     env:
       APP: ${{ vars.AZURE_CONTAINER_APP }}
       RG: ${{ vars.AZURE_RESOURCE_GROUP }}
-      ACR: ${{ vars.AZURE_ACR_NAME }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,12 +62,12 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Build and push image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          az acr login --name "$ACR"
-          # AcrPush can push but can't read the registry resource, so don't az acr show it
-          LOGIN_SERVER="$ACR.azurecr.io"
-          IMAGE="$LOGIN_SERVER/israel-railways-mcp:${GITHUB_SHA}"
-          docker build -t "$IMAGE" .
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$IMAGE" .
           docker push "$IMAGE"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
@@ -75,6 +75,24 @@ jobs:
         run: |
           az config set extension.use_dynamic_install=yes_without_prompt
           az containerapp update -n "$APP" -g "$RG" --image "$IMAGE" --cpu 0.25 --memory 0.5Gi
+
+      # The old revision keeps serving until the new one is ready, so /health alone can't tell a failed deploy.
+      - name: Wait for the new revision
+        run: |
+          LATEST=$(az containerapp show -n "$APP" -g "$RG" --query properties.latestRevisionName -o tsv)
+          IMAGE_IN_REVISION=$(az containerapp revision show -n "$APP" -g "$RG" --revision "$LATEST" --query "properties.template.containers[0].image" -o tsv)
+          if [ "$IMAGE_IN_REVISION" != "$IMAGE" ]; then
+            echo "::error::Latest revision $LATEST runs $IMAGE_IN_REVISION, not $IMAGE"
+            exit 1
+          fi
+          for i in $(seq 1 18); do
+            READY=$(az containerapp show -n "$APP" -g "$RG" --query properties.latestReadyRevisionName -o tsv)
+            if [ "$READY" = "$LATEST" ]; then echo "Revision $LATEST is ready"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::Revision $LATEST didn't become ready in 3 minutes; the previous revision is still serving"
+          az containerapp revision show -n "$APP" -g "$RG" --revision "$LATEST" --query "{running: properties.runningState, health: properties.healthState}" -o json || true
+          exit 1
 
       - name: Health check
         run: |

@@ -7,8 +7,8 @@ One-time Azure setup for the deploy job in .github/workflows/ci.yml.
 Creates the container app, lets GitHub Actions deploy it with OpenID Connect (no password stored in GitHub),
 and sets the repository's AZURE_* secrets and variables. After this, every push to main deploys.
 
-Everything lives in its own resource group, israel-railways-mcp-rg: a Basic container registry (the one part with a
-fixed monthly price), a Container Apps environment, and the app itself (which scales to zero). It gets its own
+Everything lives in its own resource group, israel-railways-mcp-rg: a Container Apps environment and the app itself
+(which scales to zero). Images are stored in GitHub Container Registry (ghcr.io), not in Azure. It gets its own
 GitHub Actions identity, israel-railways-mcp-github, so this repo can only deploy this app. Running it again skips
 whatever already exists.
 
@@ -32,7 +32,6 @@ param(
     [string] $Cpu = '0.25',
     [string] $Memory = '0.5Gi',
     # Found in the resource group, or created, when left empty.
-    [string] $Acr = '',
     [string] $EnvironmentName = ''
 )
 
@@ -58,20 +57,6 @@ if ((Invoke-Cli az group exists -n $ResourceGroup) -ne 'true') {
     Invoke-Cli az group create -n $ResourceGroup -l $Location | Out-Null
 }
 
-Say 'Container registry'
-if (-not $Acr) { $Acr = Invoke-Cli az acr list -g $ResourceGroup --query '[0].name' -o tsv }
-if (-not $Acr) {
-    # Registry names are global, so add a random number if someone else has the plain one.
-    $Acr = 'israelrailwaysmcp'
-    if ((Invoke-Cli az acr check-name -n $Acr --query nameAvailable -o tsv) -ne 'true') {
-        $Acr = "israelrailwaysmcp$(Get-Random -Minimum 1000 -Maximum 10000)"
-    }
-}
-& az acr show -n $Acr -g $ResourceGroup --query name -o tsv *> $null
-if ($LASTEXITCODE -ne 0) {
-    Invoke-Cli az acr create -n $Acr -g $ResourceGroup -l $Location --sku Basic | Out-Null
-}
-
 Say 'Container Apps environment'
 if (-not $EnvironmentName) { $EnvironmentName = Invoke-Cli az containerapp env list -g $ResourceGroup --query '[0].name' -o tsv }
 if (-not $EnvironmentName) { $EnvironmentName = 'israel-railways-mcp-env' }
@@ -79,17 +64,16 @@ if (-not $EnvironmentName) { $EnvironmentName = 'israel-railways-mcp-env' }
 if ($LASTEXITCODE -ne 0) {
     Invoke-Cli az containerapp env create -n $EnvironmentName -g $ResourceGroup -l $Location | Out-Null
 }
-Write-Host "Registry: $Acr, environment: $EnvironmentName"
+Write-Host "Environment: $EnvironmentName"
 
 & az containerapp show -n $App -g $ResourceGroup --query name -o tsv *> $null
 if ($LASTEXITCODE -eq 0) {
     Say "Container app $App already exists"
 }
 else {
-    Say "Creating container app $App (the first image is built in the cloud from the Dockerfile)"
-    Invoke-Cli az containerapp up -n $App -g $ResourceGroup -l $Location `
-        --environment $EnvironmentName --registry-server "$Acr.azurecr.io" `
-        --source . --ingress external --target-port 8080 | Out-Host
+    Say "Creating container app $App (with a sample image until CI deploys the real one)"
+    Invoke-Cli az containerapp create -n $App -g $ResourceGroup --environment $EnvironmentName `
+        --image mcr.microsoft.com/dotnet/samples:aspnetapp --ingress external --target-port 8080 | Out-Null
 }
 
 Say "Sizing $App to $Cpu CPU and $Memory memory"
@@ -124,17 +108,13 @@ if (-not $existing) {
     }
 }
 
-# Least access: push images to the registry, update this one app.
-$acrId = Invoke-Cli az acr show -n $Acr --query id -o tsv
+# Least access: update this one app. The image goes to ghcr.io with the workflow's own token.
 $appResourceId = Invoke-Cli az containerapp show -n $App -g $ResourceGroup --query id -o tsv
-foreach ($grant in @(@('AcrPush', $acrId), @('Contributor', $appResourceId))) {
-    $role, $scope = $grant
-    $assigned = Invoke-Cli az role assignment list --assignee $spId --role $role --scope $scope --query '[0].id' -o tsv
-    if (-not $assigned) {
-        # Object id and type, so a just-created identity doesn't have to show up in a directory lookup first.
-        Invoke-Cli az role assignment create --assignee-object-id $spId --assignee-principal-type ServicePrincipal `
-            --role $role --scope $scope | Out-Null
-    }
+$assigned = Invoke-Cli az role assignment list --assignee $spId --role Contributor --scope $appResourceId --query '[0].id' -o tsv
+if (-not $assigned) {
+    # Object id and type, so a just-created identity doesn't have to show up in a directory lookup first.
+    Invoke-Cli az role assignment create --assignee-object-id $spId --assignee-principal-type ServicePrincipal `
+        --role Contributor --scope $appResourceId | Out-Null
 }
 
 Say "Setting the repository's secrets and variables"
@@ -145,8 +125,8 @@ Invoke-Cli gh secret set AZURE_TENANT_ID -R $Repo -b $tenantId | Out-Host
 Invoke-Cli gh secret set AZURE_SUBSCRIPTION_ID -R $Repo -b $subscriptionId | Out-Host
 Invoke-Cli gh variable set AZURE_CONTAINER_APP -R $Repo -b $App | Out-Host
 Invoke-Cli gh variable set AZURE_RESOURCE_GROUP -R $Repo -b $ResourceGroup | Out-Host
-Invoke-Cli gh variable set AZURE_ACR_NAME -R $Repo -b $Acr | Out-Host
 
 $fqdn = Invoke-Cli az containerapp show -n $App -g $ResourceGroup --query properties.configuration.ingress.fqdn -o tsv
 Say "Done. Health check: https://$fqdn/health  MCP endpoint: https://$fqdn/mcp"
-Write-Host "The next push to main deploys through GitHub Actions. To deploy now: gh workflow run CI -R $Repo --ref main"
+Write-Host "To deploy now: gh workflow run CI -R $Repo --ref main"
+Write-Host "After the first push, make the ghcr.io package public and re-run the workflow (README, section 3)."
