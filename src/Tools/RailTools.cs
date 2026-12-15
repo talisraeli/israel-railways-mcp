@@ -50,8 +50,8 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
     [Description(
         "Train journeys between two Israel Railways stations: departure and arrival times, changes, train numbers, platforms, " +
         "and live delays and cancellations where known. Times are Israel local time. By default lists the next trains " +
-        "leaving at or after the given time; with arriveBy, the last ones arriving by it. If the day has no service " +
-        "(Shabbat, holidays) it looks ahead up to 3 days and says so.")]
+        "leaving at or after the given time; with arriveBy, the last ones arriving by it. If nothing fits that day " +
+        "(Shabbat, holidays) it looks up to 3 days ahead, or back with arriveBy, and says so.")]
     public Task<string> FindTrains(
         [Description("Origin. " + StationHelp)] string from,
         [Description("Destination. " + StationHelp)] string to,
@@ -90,7 +90,13 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
         List<JsonNode> picked = [];
         for (var offset = 0; offset <= 3 && picked.Count == 0; offset++)
         {
-            var searchDay = day.AddDays(offset);
+            // An earlier day is what helps someone who has to arrive by a time; a later one helps someone leaving.
+            var searchDay = day.AddDays(arriveBy ? -offset : offset);
+            if (arriveBy && offset > 0 && searchDay < DateOnly.FromDateTime(now))
+            {
+                // Those trains have already run.
+                break;
+            }
 
             // The API answers with the whole day whatever the hour; Better Rail's website asks at noon (or the asked
             // hour before 04:00, which also brings the night before), by departure, so its answers stay cacheable.
@@ -119,28 +125,38 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
                     ? all.Where(t => t.Arr <= wanted).OrderBy(t => t.Dep).TakeLast(count).Select(t => t.Travel).ToList()
                     : all.Where(t => t.Dep >= wanted).OrderBy(t => t.Dep).Take(count).Select(t => t.Travel).ToList();
 
-                // Trains ran that day, just none at the asked time: say so rather than jumping to another day.
+                // Trains leave that day, just none after the asked time: say so rather than jumping to another day.
+                if (picked.Count == 0 && all.Count > 0 && !arriveBy)
+                {
+                    note = $"No more trains leave after {at:HH\\:mm} on {day:yyyy-MM-dd}. Ask for {day.AddDays(1):yyyy-MM-dd} for the next ones.";
+                    break;
+                }
+
+                // Nothing arrives in time that day (Saturday morning, say): kept in case no earlier day has trains either.
                 if (picked.Count == 0 && all.Count > 0)
                 {
-                    note = arriveBy
-                        ? $"No journey arrives by {at:HH\\:mm} on {day:yyyy-MM-dd}. The first one that day arrives at {all.Min(t => t.Arr):HH\\:mm}."
-                        : $"No more trains leave after {at:HH\\:mm} on {day:yyyy-MM-dd}. Ask for {day.AddDays(1):yyyy-MM-dd} for the next ones.";
-                    break;
+                    note = $"No journey arrives by {at:HH\\:mm} on {day:yyyy-MM-dd}. The first one that day arrives at {all.Min(t => t.Arr):HH\\:mm}.";
                 }
             }
             else
             {
-                picked = all.OrderBy(t => t.Dep).Take(count).Select(t => t.Travel).ToList();
+                picked = arriveBy
+                    ? all.Where(t => t.Arr <= wanted).OrderBy(t => t.Dep).TakeLast(count).Select(t => t.Travel).ToList()
+                    : all.OrderBy(t => t.Dep).Take(count).Select(t => t.Travel).ToList();
                 if (picked.Count > 0)
                 {
-                    note = $"No trains run on {day:yyyy-MM-dd}. These are the first ones on {searchDay:yyyy-MM-dd}.";
+                    note = arriveBy
+                        ? $"Nothing arrives by {at:HH\\:mm} on {day:yyyy-MM-dd}. These are the last ones on {searchDay:yyyy-MM-dd}."
+                        : $"No trains run on {day:yyyy-MM-dd}. These are the first ones on {searchDay:yyyy-MM-dd}.";
                 }
             }
         }
 
         if (picked.Count == 0 && note is null)
         {
-            note = $"No trains found between these stations from {day:yyyy-MM-dd} to {day.AddDays(3):yyyy-MM-dd}.";
+            note = arriveBy
+                ? $"No trains found between these stations that arrive by {at:HH\\:mm} on {day:yyyy-MM-dd}."
+                : $"No trains found between these stations from {day:yyyy-MM-dd} to {day.AddDays(3):yyyy-MM-dd}.";
         }
 
         return new
