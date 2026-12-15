@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using IsraelRailMcp.Stations;
+using IsraelRailMcp.Tools;
 
 namespace IsraelRailMcp.BetterRail;
 
@@ -52,12 +53,12 @@ public sealed class BetterRailClient(HttpClient http)
         string payload = body.ToJsonString();
         using var response = await SendWithOneRetryAsync(() => http.PostAsync(SearchPath, new StringContent(payload, Encoding.UTF8, "application/json"), ct), ct);
         var json = await ReadJsonAsync(response, "the timetable", ct);
-        if (json?["result"]?["travels"] is JsonArray travels)
+        if (Field(Field(json, "result"), "travels") is JsonArray travels)
         {
             return travels;
         }
 
-        var message = json?["message"]?.GetValue<string>() ?? json?["error"]?.GetValue<string>();
+        var message = ErrorText(json);
         throw new BetterRailException(message is null ? "The timetable came back with no trains list." : $"The timetable search failed: {message}");
     }
 
@@ -68,7 +69,7 @@ public sealed class BetterRailClient(HttpClient http)
             () => http.GetAsync($"rail-api/common/api/v1/railupdates/?LanguageId={Languages.ApiName(language)}&SystemType=1", ct),
             ct);
         var json = await ReadJsonAsync(response, "the service updates", ct);
-        return json?["result"] as JsonArray ?? [];
+        return Field(json, "result") as JsonArray ?? [];
     }
 
     /// <summary>A station's details: gates, opening hours, parking, services and its own updates. Null when there's no data.</summary>
@@ -78,7 +79,7 @@ public sealed class BetterRailClient(HttpClient http)
             () => http.GetAsync($"rail-api/common/api/v1/Stations/GetStationInformation?LanguageId={Languages.ApiName(language)}&StationId={stationId}&SystemType=1", ct),
             ct);
         var json = await ReadJsonAsync(response, "the station's details", ct);
-        return json?["result"] as JsonObject;
+        return Field(json, "result") as JsonObject;
     }
 
     /// <summary>Full-price fares between two stations. Null when the API has no fare for the pair.</summary>
@@ -109,6 +110,12 @@ public sealed class BetterRailClient(HttpClient http)
 
         return await ReadJsonAsync(response, "the fare profiles", ct) as JsonObject;
     }
+
+    // The API's answers aren't always the expected object (an outage notice, a list of validation messages), and
+    // indexing a JsonArray or JsonValue by name throws. Read fields only from objects.
+    private static JsonNode? Field(JsonNode? node, string name) => node is JsonObject obj ? obj[name] : null;
+
+    private static string? ErrorText(JsonNode? json) => Json.Str(Field(json, "message")) ?? Json.Str(Field(json, "error"));
 
     // Better Rail's web client sends a search again when the first answer is a 5xx: the rail API fails now and then
     // and answers the very same request a moment later.
@@ -142,7 +149,7 @@ public sealed class BetterRailClient(HttpClient http)
 
         if (!response.IsSuccessStatusCode)
         {
-            var detail = json?["message"]?.ToString() ?? json?["error"]?.ToString();
+            var detail = ErrorText(json);
             throw new BetterRailException($"Better Rail answered {(int)response.StatusCode} for {what}{(detail is null ? string.Empty : $": {detail}")}.");
         }
 
