@@ -113,22 +113,26 @@ To use it from Claude on the web or on your phone, the server needs a public `ht
 
 ### 🔁 One-time setup, then every push to main deploys
 
-`scripts/azure-setup.sh` does the whole setup once. Run it from the repository root with `az` and `gh` signed in:
+A setup script does the whole setup once. Run it from the repository root with `az` and `gh` signed in, in PowerShell 7 or bash:
 
-```bash
+```powershell
 az login
 gh auth login
+./scripts/azure-setup.ps1
+```
+
+```bash
 ./scripts/azure-setup.sh
 ```
 
-It reuses what [technion-mcp](https://github.com/talisraeli/technion-mcp#-deploy-on-every-push-to-main-github-actions) already created in `technion-mcp-rg` (the container registry, the Container Apps environment and the `technion-mcp-github` identity), so the only new resource is this app. It:
+It reuses what [technion-mcp](https://github.com/talisraeli/technion-mcp#-deploy-on-every-push-to-main-github-actions) already created in `technion-mcp-rg` (the container registry and the Container Apps environment), so the only new resource that costs anything is this app. It:
 
 1. Creates the `israel-railways-mcp` container app with public HTTPS ingress, building the Dockerfile in the cloud, and sizes it to 0.25 CPU and 0.5 GiB memory (the smallest Container Apps size).
-2. Trusts pushes to `main` of this repo through OpenID Connect, so GitHub stores no Azure password.
+2. Creates the `israel-railways-mcp-github` app registration and trusts pushes to `main` of this repo through OpenID Connect, so GitHub stores no Azure password. It's separate from technion-mcp's, so each repo can only deploy its own app.
 3. Gives that identity `AcrPush` on the registry and `Contributor` on this app only.
 4. Sets the repository's secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) and variables (`AZURE_CONTAINER_APP`, `AZURE_RESOURCE_GROUP`, `AZURE_ACR_NAME`).
 
-Running it again is safe: it skips whatever already exists. To use other names, set them first, for example `RG=my-rg APP=my-app ./scripts/azure-setup.sh` (also `LOCATION`, `ACR`, `ENV_NAME`, `GH_IDENTITY`, `REPO`, `CPU`, `MEMORY`; if you change the size, change it in the deploy step of `ci.yml` too).
+Running it again is safe: it skips whatever already exists. To use other names, pass them as parameters, for example `./scripts/azure-setup.ps1 -ResourceGroup my-rg -App my-app` (also `-Location`, `-Acr`, `-EnvironmentName`, `-GhIdentity`, `-Repo`, `-Cpu`, `-Memory`), or set `RG`, `APP`, `LOCATION`, `ACR`, `ENV_NAME`, `GH_IDENTITY`, `REPO`, `CPU` and `MEMORY` for the bash script. If you change the size, change it in the deploy step of `ci.yml` too.
 
 From then on, the `deploy` job in `.github/workflows/ci.yml` runs after build, tests and the image build pass on `main`: it pushes the image to the registry, points the container app at it and checks `/health`. To deploy without a new commit, run the workflow by hand: `gh workflow run CI --ref main`.
 
@@ -165,7 +169,8 @@ src/
   Tools/ToolRunner.cs             turns failures into a readable error field
   Tools/Json.cs                   loose JSON reading, compact JSON writing, HTML to text
 tests/IsraelRailMcp.Tests/        NUnit tests against a fake API (no network)
-scripts/azure-setup.sh            one-time Azure setup for the CI deploy job
+scripts/azure-setup.ps1           one-time Azure setup for the CI deploy job (PowerShell 7)
+scripts/azure-setup.sh            the same setup for bash
 Dockerfile
 ```
 

@@ -11,6 +11,7 @@
     <File Path="README.md" />
   </Folder>
   <Folder Name="/scripts/">
+    <File Path="scripts/azure-setup.ps1" />
     <File Path="scripts/azure-setup.sh" />
   </Folder>
   <Folder Name="/.github/workflows/">

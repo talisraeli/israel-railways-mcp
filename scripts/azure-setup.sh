@@ -4,8 +4,11 @@
 # Creates the container app, lets GitHub Actions deploy it with OpenID Connect (no password stored in GitHub),
 # and sets the repository's AZURE_* secrets and variables. After this, every push to main deploys.
 #
-# By default it reuses technion-mcp's resource group, container registry, Container Apps environment and GitHub
-# Actions identity, so nothing new is billed apart from the app itself (which scales to zero).
+# By default it reuses technion-mcp's resource group, container registry and Container Apps environment, so nothing
+# new is billed apart from the app itself (which scales to zero). It gets its own GitHub Actions identity,
+# israel-railways-mcp-github, so this repo can only deploy this app.
+#
+# On Windows, use scripts/azure-setup.ps1 instead; it does the same steps.
 #
 # Needs: az (az login) and gh (gh auth login), run from the repository root:
 #   ./scripts/azure-setup.sh
@@ -16,7 +19,7 @@ REPO="${REPO:-talisraeli/israel-railways-mcp}"
 APP="${APP:-israel-railways-mcp}"
 RG="${RG:-technion-mcp-rg}"
 LOCATION="${LOCATION:-germanywestcentral}"
-GH_IDENTITY="${GH_IDENTITY:-technion-mcp-github}"
+GH_IDENTITY="${GH_IDENTITY:-israel-railways-mcp-github}"
 CPU="${CPU:-0.25}"
 MEMORY="${MEMORY:-0.5Gi}"
 
@@ -47,7 +50,10 @@ say "Letting GitHub Actions deploy $REPO"
 APP_ID="$(az ad app list --display-name "$GH_IDENTITY" --query "[0].appId" -o tsv)"
 if [ -z "$APP_ID" ]; then
   APP_ID="$(az ad app create --display-name "$GH_IDENTITY" --query appId -o tsv)"
-  az ad sp create --id "$APP_ID" >/dev/null
+fi
+SP_ID="$(az ad sp list --filter "appId eq '$APP_ID'" --query "[0].id" -o tsv)"
+if [ -z "$SP_ID" ]; then
+  SP_ID="$(az ad sp create --id "$APP_ID" --query id -o tsv)"
 fi
 
 # GitHub puts the owner's and repo's numeric ids in the token subject, so a recreated repo with the same name can't match.
@@ -71,8 +77,10 @@ CA_ID="$(az containerapp show -n "$APP" -g "$RG" --query id -o tsv)"
 for ROLE_SCOPE in "AcrPush|$ACR_ID" "Contributor|$CA_ID"; do
   ROLE="${ROLE_SCOPE%%|*}"
   SCOPE="${ROLE_SCOPE#*|}"
-  if [ -z "$(az role assignment list --assignee "$APP_ID" --role "$ROLE" --scope "$SCOPE" --query "[0].id" -o tsv)" ]; then
-    az role assignment create --assignee "$APP_ID" --role "$ROLE" --scope "$SCOPE" >/dev/null
+  if [ -z "$(az role assignment list --assignee "$SP_ID" --role "$ROLE" --scope "$SCOPE" --query "[0].id" -o tsv)" ]; then
+    # Object id and type, so a just-created identity doesn't have to show up in a directory lookup first.
+    az role assignment create --assignee-object-id "$SP_ID" --assignee-principal-type ServicePrincipal \
+      --role "$ROLE" --scope "$SCOPE" >/dev/null
   fi
 done
 
