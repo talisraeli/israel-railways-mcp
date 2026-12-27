@@ -42,6 +42,9 @@ builder.Services
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<RailTools>();
 
+// /health answers with a string, and Native AOT needs its JSON code registered too.
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.TypeInfoResolverChain.Insert(0, ToolJson.Default));
+
 WebApplication app = builder.Build();
 app.MapGet("/health", () => Results.Ok("ok"));
 app.MapMcp("/mcp");

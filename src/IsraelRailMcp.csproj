@@ -3,6 +3,13 @@
   <PropertyGroup>
     <RootNamespace>IsraelRailMcp</RootNamespace>
     <InvariantGlobalization>false</InvariantGlobalization>
+
+    <!-- The container image is compiled with Native AOT (see the Dockerfile). These make every other build follow the
+         same rules: code that needs reflection is a build error, and reflection-based JSON is off at run time. -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
 
   <ItemGroup>
