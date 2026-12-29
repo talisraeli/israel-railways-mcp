@@ -33,6 +33,20 @@ jobs:
       - name: Build image
         run: docker build -t israel-railways-mcp .
 
+      # The tests run on the regular runtime, so call the native executable too: what Native AOT leaves out only fails when it runs.
+      - name: Smoke test the image
+        run: |
+          docker run -d --name app -p 8080:8080 israel-railways-mcp
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/health
+          curl -fsS http://localhost:8080/mcp -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_stations","arguments":{"query":"savidor"}}}' > answer.txt
+          cat answer.txt
+          grep -q 3700 answer.txt
+
+      - name: Container log
+        if: failure()
+        run: docker logs app
+
   # Deploys main to Azure Container Apps after build, tests and the image build pass.
   # Skipped until the AZURE_* repository variables are set (see README, section 3).
   deploy:

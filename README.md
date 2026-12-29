@@ -147,6 +147,8 @@ Check it: `curl https://YOUR_FQDN/health` should print `"ok"`, and then call `fi
 
 Any Docker host works too: `docker build -t israel-railways-mcp . && docker run -p 8080:8080 israel-railways-mcp`.
 
+The image holds a native executable, compiled with [Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/), so a server that scaled to zero wakes up faster and uses less memory. `dotnet run` and a plain `dotnet publish` still use the regular runtime, so nothing extra is needed on your computer. Native AOT can't build JSON code at run time: add every new type a tool returns to `Tools/ToolJson.cs`.
+
 ---
 
 ## 🤖 4. Add it to Claude
@@ -172,6 +174,7 @@ src/
   Tools/RailTools.cs              the seven MCP tools
   Tools/ToolRunner.cs             turns failures into a readable error field
   Tools/Json.cs                   loose JSON reading, compact JSON writing, HTML to text
+  Tools/ToolJson.cs               the types the tools return, for build-time JSON code
 tests/IsraelRailMcp.Tests/        NUnit tests against a fake API (no network)
 scripts/azure-setup.ps1           one-time Azure setup for the CI deploy job (PowerShell 7)
 scripts/azure-setup.sh            the same setup for bash

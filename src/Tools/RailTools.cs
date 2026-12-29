@@ -27,12 +27,10 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
     {
         var lang = Languages.Parse(language);
         var matches = catalog.Search(query, Math.Clamp(limit, 1, 20));
-        return Json.Write(new
-        {
-            query,
-            matches = matches.Select(m => StationOut(m.Station, lang, m.Score)).ToList(),
-            note = matches.Count == 0 ? "No station matches. Try a shorter part of the name, or list_stations." : null
-        });
+        return Json.Write(new StationSearch(
+            Query: query,
+            Matches: matches.Select(m => StationOut(m.Station, lang, m.Score)).ToList(),
+            Note: matches.Count == 0 ? "No station matches. Try a shorter part of the name, or list_stations." : null));
     }
 
     [McpServerTool(Name = "list_stations", ReadOnly = true, OpenWorld = false, Idempotent = true)]
@@ -42,7 +40,7 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
         var lang = Languages.Parse(language);
         return Json.Write(catalog.All
             .OrderBy(s => s.NameIn(lang), StringComparer.Create(CultureInfo.InvariantCulture, true))
-            .Select(s => new { id = s.Id, name = s.NameIn(lang) })
+            .Select(s => new StationListItem(s.Id, s.NameIn(lang)))
             .ToList());
     }
 
@@ -159,16 +157,14 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
                 : $"No trains found between these stations from {day:yyyy-MM-dd} to {day.AddDays(3):yyyy-MM-dd}.";
         }
 
-        return new
-        {
-            from = StationOut(origin, lang),
-            to = StationOut(destination, lang),
-            via = viaStation is null ? null : StationOut(viaStation, lang),
-            requested = $"{(arriveBy ? "arrive by" : "leave after")} {wanted:yyyy-MM-dd HH:mm}",
-            note,
-            journeys = picked.Select(t => JourneyOut(t, lang, includeStops)).ToList(),
-            source = "Better Rail (api.better-rail.co.il), Israel Railways timetable"
-        };
+        return new TrainSearch(
+            From: StationOut(origin, lang),
+            To: StationOut(destination, lang),
+            Via: viaStation is null ? null : StationOut(viaStation, lang),
+            Requested: $"{(arriveBy ? "arrive by" : "leave after")} {wanted:yyyy-MM-dd HH:mm}",
+            Note: note,
+            Journeys: picked.Select(t => JourneyOut(t, lang, includeStops)).ToList(),
+            Source: "Better Rail (api.better-rail.co.il), Israel Railways timetable");
     });
 
     [McpServerTool(Name = "get_service_updates", ReadOnly = true, OpenWorld = true)]
@@ -185,16 +181,12 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
         return Json.Items(updates)
             .Select(u => (Update: u, Stations: Json.Items(u["stations"]).Select(Json.Str).OfType<string>().ToList()))
             .Where(u => filter.Count == 0 || u.Stations.Count == 0 || u.Stations.Any(filter.Contains))
-            .Select(u => new
-            {
-                title = Json.Text(u.Update["updateHeader"]),
-                details = Json.Text(u.Update["updateContent"]),
-                link = Json.Str(u.Update["updateLink"]),
-                type = Json.Str(u.Update["updateType"]),
-                stations = u.Stations.Count == 0
-                    ? ["All stations"]
-                    : u.Stations.Select(id => catalog.ById(id)?.NameIn(lang) ?? id).ToList()
-            })
+            .Select(u => new ServiceUpdate(
+                Title: Json.Text(u.Update["updateHeader"]),
+                Details: Json.Text(u.Update["updateContent"]),
+                Link: Json.Str(u.Update["updateLink"]),
+                Type: Json.Str(u.Update["updateType"]),
+                Stations: u.Stations.Count == 0 ? ["All stations"] : u.Stations.Select(id => catalog.ById(id)?.NameIn(lang) ?? id).ToList()))
             .ToList();
     });
 
@@ -210,46 +202,38 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
         var info = await rail.GetStationInfoAsync(int.Parse(s.Id, CultureInfo.InvariantCulture), lang, ct);
         if (info is null)
         {
-            return new { station = StationOut(s, lang), note = "Israel Railways has no details for this station right now." };
+            return new StationWithoutDetails(StationOut(s, lang), "Israel Railways has no details for this station right now.");
         }
 
         var details = info["stationDetails"];
-        return new
-        {
-            station = StationOut(s, lang),
-            closed = Json.Bool(details?["stationIsClosed"]) ? true : (bool?)null,
-            closedUntil = Json.Str(details?["stationIsClosedUntill"]),
-            closedNote = Json.Text(details?["stationIsClosedText"]),
-            about = Json.Text(details?["aboutStationContent"]),
-            info = Json.Text(details?["stationInfo"]),
-            carParking = Json.Text(details?["carParking"]),
-            carParkingCosts = Json.Text(details?["parkingCosts"]),
-            bikeParking = Json.Text(details?["bikeParking"]),
-            bikeParkingCosts = Json.Text(details?["bikeParkingCosts"]),
-            elevatorsOutOfService = Json.Text(details?["nonActiveElevators"]),
-            entrances = Json.Items(info["gateInfo"]).Select(g => new
-            {
-                name = Json.Str(g["gateName"]),
-                address = Json.Str(g["gateAddress"]),
-                hours = Json.Items(g["gateActivityHours"]).Select(h => new
-                {
-                    days = Json.Str(h["activityDaysNumbers"]),
-                    opens = Json.Str(h["startHour"]),
-                    closes = Json.Str(h["endHour"]),
-                    note = Json.Text(h["isClosedLongText"]) ?? Json.Text(h["isClosedShortText"])
-                }).ToList(),
-                services = Json.Items(g["gateServices"]).Select(x => Json.Str(x["serviceName"])).OfType<string>().ToList(),
-                elevatorsOutOfService = Json.Text(g["nonActiveElavators"])
-            }).ToList(),
-            accessibility = Json.Items(info["easyCategories"]).Select(Json.Text).OfType<string>().ToList(),
-            safety = Json.Items(info["safetyInfos"]).Select(Json.Text).OfType<string>().ToList(),
-            updates = Json.Items(info["stationUpdates"]).Select(u => new
-            {
-                title = Json.Text(u["updateHeader"]),
-                details = Json.Text(u["updateContent"]),
-                link = Json.Str(u["updateLink"])
-            }).ToList()
-        };
+        return new StationDetails(
+            Station: StationOut(s, lang),
+            Closed: Json.Bool(details?["stationIsClosed"]) ? true : (bool?)null,
+            ClosedUntil: Json.Str(details?["stationIsClosedUntill"]),
+            ClosedNote: Json.Text(details?["stationIsClosedText"]),
+            About: Json.Text(details?["aboutStationContent"]),
+            Info: Json.Text(details?["stationInfo"]),
+            CarParking: Json.Text(details?["carParking"]),
+            CarParkingCosts: Json.Text(details?["parkingCosts"]),
+            BikeParking: Json.Text(details?["bikeParking"]),
+            BikeParkingCosts: Json.Text(details?["bikeParkingCosts"]),
+            ElevatorsOutOfService: Json.Text(details?["nonActiveElevators"]),
+            Entrances: Json.Items(info["gateInfo"]).Select(g => new StationEntrance(
+                Name: Json.Str(g["gateName"]),
+                Address: Json.Str(g["gateAddress"]),
+                Hours: Json.Items(g["gateActivityHours"]).Select(h => new EntranceHours(
+                    Days: Json.Str(h["activityDaysNumbers"]),
+                    Opens: Json.Str(h["startHour"]),
+                    Closes: Json.Str(h["endHour"]),
+                    Note: Json.Text(h["isClosedLongText"]) ?? Json.Text(h["isClosedShortText"]))).ToList(),
+                Services: Json.Items(g["gateServices"]).Select(x => Json.Str(x["serviceName"])).OfType<string>().ToList(),
+                ElevatorsOutOfService: Json.Text(g["nonActiveElavators"]))).ToList(),
+            Accessibility: Json.Items(info["easyCategories"]).Select(Json.Text).OfType<string>().ToList(),
+            Safety: Json.Items(info["safetyInfos"]).Select(Json.Text).OfType<string>().ToList(),
+            Updates: Json.Items(info["stationUpdates"]).Select(u => new StationUpdate(
+                Title: Json.Text(u["updateHeader"]),
+                Details: Json.Text(u["updateContent"]),
+                Link: Json.Str(u["updateLink"]))).ToList());
     });
 
     [McpServerTool(Name = "get_fare", ReadOnly = true, OpenWorld = true)]
@@ -271,7 +255,7 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
         }
 
         var prices = PricesOut(fare["prices"]);
-        object? discounted = null;
+        DiscountedPrices? discounted = null;
         if (profileId is int id)
         {
             var profiles = await rail.GetFareProfilesAsync(ct);
@@ -282,28 +266,25 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
             }
 
             var off = profile["discounts"];
-            discounted = new
-            {
-                profile = ProfileName(profile, lang),
-                single = Apply(prices.Single, Json.Double(off?["single"])),
-                daily = Apply(prices.Daily, Json.Double(off?["daily"])),
-                monthly = Apply(prices.Monthly, Json.Double(off?["monthly"])),
-                note = Json.Bool(profile["discountAtTopUp"])
-                    ? "The single and daily discount comes as extra stored value when topping up the Rav-Kav, not off the ticket."
-                    : LocalizedText(profile["note"], lang)
-            };
+            var note = Json.Bool(profile["discountAtTopUp"])
+                ? "The single and daily discount comes as extra stored value when topping up the Rav-Kav, not off the ticket."
+                : LocalizedText(profile["note"], lang);
+            discounted = new DiscountedPrices(
+                Profile: ProfileName(profile, lang),
+                Single: Apply(prices.Single, Json.Double(off?["single"])),
+                Daily: Apply(prices.Daily, Json.Double(off?["daily"])),
+                Monthly: Apply(prices.Monthly, Json.Double(off?["monthly"])),
+                Note: note);
         }
 
-        return new
-        {
-            from = StationOut(origin, lang),
-            to = StationOut(destination, lang),
-            currency = "ILS",
-            distanceZone = Json.Int(fare["distanceCode"]),
-            fullPrice = prices,
-            discounted,
-            updatedAt = Json.Str(fare["updatedAt"])
-        };
+        return new Fare(
+            From: StationOut(origin, lang),
+            To: StationOut(destination, lang),
+            Currency: "ILS",
+            DistanceZone: Json.Int(fare["distanceCode"]),
+            FullPrice: prices,
+            Discounted: discounted,
+            UpdatedAt: Json.Str(fare["updatedAt"]));
     });
 
     [McpServerTool(Name = "list_fare_profiles", ReadOnly = true, OpenWorld = true)]
@@ -314,23 +295,17 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
     {
         var lang = Languages.Parse(language);
         var profiles = await rail.GetFareProfilesAsync(ct);
-        return new
-        {
-            updatedAt = Json.Str(profiles?["updatedAt"]),
-            profiles = Json.Items(profiles?["profiles"]).Select(p => new
-            {
-                id = Json.Int(p["id"]),
-                name = ProfileName(p, lang),
-                discountPercent = new
-                {
-                    single = Percent(Json.Double(p["discounts"]?["single"])),
-                    daily = Percent(Json.Double(p["discounts"]?["daily"])),
-                    monthly = Percent(Json.Double(p["discounts"]?["monthly"]))
-                },
-                atTopUp = Json.Bool(p["discountAtTopUp"]) ? true : (bool?)null,
-                note = LocalizedText(p["note"], lang)
-            }).ToList()
-        };
+        return new FareProfileList(
+            UpdatedAt: Json.Str(profiles?["updatedAt"]),
+            Profiles: Json.Items(profiles?["profiles"]).Select(p => new FareProfile(
+                Id: Json.Int(p["id"]),
+                Name: ProfileName(p, lang),
+                DiscountPercent: new DiscountPercents(
+                    Single: Percent(Json.Double(p["discounts"]?["single"])),
+                    Daily: Percent(Json.Double(p["discounts"]?["daily"])),
+                    Monthly: Percent(Json.Double(p["discounts"]?["monthly"]))),
+                AtTopUp: Json.Bool(p["discountAtTopUp"]) ? true : (bool?)null,
+                Note: LocalizedText(p["note"], lang))).ToList());
     });
 
     // A journey's live delay in minutes, from its first or last train's position; 0 when unknown.
@@ -421,85 +396,173 @@ public sealed class RailTools(BetterRailClient rail, StationCatalog catalog, Isr
         throw new ArgumentException($"\"{value}\" isn't a time. Use HH:mm in 24-hour form, e.g. 08:30.");
     }
 
-    private object JourneyOut(JsonNode travel, Language lang, bool includeStops)
+    private Journey JourneyOut(JsonNode travel, Language lang, bool includeStops)
     {
         var dep = Json.LocalTime(travel["departureTime"])!.Value;
         var arr = Json.LocalTime(travel["arrivalTime"])!.Value;
         var trains = Json.Items(travel["trains"]).ToList();
 
-        var changes = new List<object>();
+        var changes = new List<TrainChange>();
         for (var i = 0; i < trains.Count - 1; i++)
         {
             var off = Json.LocalTime(trains[i]["arrivalTime"]);
             var on = Json.LocalTime(trains[i + 1]["departureTime"]);
-            changes.Add(new
-            {
-                at = StationName(Json.Int(trains[i]["destinationStation"]), lang),
-                waitMinutes = off is null || on is null ? (int?)null : (int)Math.Round((on.Value - off.Value).TotalMinutes)
-            });
+            changes.Add(new TrainChange(
+                At: StationName(Json.Int(trains[i]["destinationStation"]), lang),
+                WaitMinutes: off is null || on is null ? (int?)null : (int)Math.Round((on.Value - off.Value).TotalMinutes)));
         }
 
         var delay = trains.Count == 0 ? 0 : Json.Int(trains[0]["trainPosition"]?["calcDiffMinutes"]) ?? 0;
-        return new
-        {
-            departs = Clock(dep),
-            arrives = Clock(arr),
-            duration = Duration(arr - dep),
-            changes = changes.Count == 0 ? null : changes,
-            direct = changes.Count == 0,
-            delayMinutes = delay != 0 ? delay : (int?)null,
-            cancelled = trains.Any(t => Json.Bool(t["isCancelled"])) ? true : (bool?)null,
-            trains = trains.Select(t => TrainOut(t, lang, includeStops)).ToList()
-        };
+        return new Journey(
+            Departs: Clock(dep),
+            Arrives: Clock(arr),
+            Duration: Duration(arr - dep),
+            Changes: changes.Count == 0 ? null : changes,
+            Direct: changes.Count == 0,
+            DelayMinutes: delay != 0 ? delay : (int?)null,
+            Cancelled: trains.Any(t => Json.Bool(t["isCancelled"])) ? true : (bool?)null,
+            Trains: trains.Select(t => TrainOut(t, lang, includeStops)).ToList());
     }
 
-    private object TrainOut(JsonNode t, Language lang, bool includeStops)
+    private TrainLeg TrainOut(JsonNode t, Language lang, bool includeStops)
     {
         var route = Json.Items(t["routeStations"]).ToList();
         var lastStop = Json.Int(t["actualLastStationId"]) ?? (route.Count > 0 ? Json.Int(route[^1]["stationId"]) : null);
         var delay = Json.Int(t["trainPosition"]?["calcDiffMinutes"]) ?? 0;
 
-        return new
-        {
-            trainNumber = Json.Int(t["trainNumber"]),
-            from = StationName(Json.Int(t["orignStation"]), lang),
-            fromPlatform = Platform(t["originPlatform"]),
-            fromPlatformChanged = Json.Bool(t["originPlatformChanged"]) ? true : (bool?)null,
-            departs = Json.LocalTime(t["departureTime"]) is { } d ? Clock(d) : null,
-            to = StationName(Json.Int(t["destinationStation"]), lang),
-            toPlatform = Platform(t["destPlatform"]),
-            toPlatformChanged = Json.Bool(t["destPlatformChanged"]) ? true : (bool?)null,
-            arrives = Json.LocalTime(t["arrivalTime"]) is { } a ? Clock(a) : null,
-            towards = lastStop is null ? null : StationName(lastStop, lang),
-            lastStopChanged = Json.Int(t["actualLastStationId"]) is not null ? true : (bool?)null,
-            delayMinutes = delay != 0 ? delay : (int?)null,
-            cancelled = Json.Bool(t["isCancelled"]) ? true : (bool?)null,
-            accessible = Json.Bool(t["handicap"]) ? true : (bool?)null,
-            stops = includeStops
-                ? Json.Items(t["stopStations"]).Select(s => new
-                {
-                    station = StationName(Json.Int(s["stationId"]), lang),
-                    arrives = Json.LocalTime(s["arrivalTime"]) is { } sa ? sa.ToString("HH:mm", CultureInfo.InvariantCulture) : null,
-                    departs = Json.LocalTime(s["departureTime"]) is { } sd ? sd.ToString("HH:mm", CultureInfo.InvariantCulture) : null,
-                    platform = Platform(s["platform"]),
-                    cancelled = Json.Bool(s["cancelled"]) ? true : (bool?)null
-                }).ToList()
-                : null,
-            stopCount = Json.Items(t["stopStations"]).Count()
-        };
+        var stops = includeStops
+            ? Json.Items(t["stopStations"]).Select(s => new TrainStop(
+                Station: StationName(Json.Int(s["stationId"]), lang),
+                Arrives: Json.LocalTime(s["arrivalTime"]) is { } sa ? sa.ToString("HH:mm", CultureInfo.InvariantCulture) : null,
+                Departs: Json.LocalTime(s["departureTime"]) is { } sd ? sd.ToString("HH:mm", CultureInfo.InvariantCulture) : null,
+                Platform: Platform(s["platform"]),
+                Cancelled: Json.Bool(s["cancelled"]) ? true : (bool?)null)).ToList()
+            : null;
+
+        return new TrainLeg(
+            TrainNumber: Json.Int(t["trainNumber"]),
+            From: StationName(Json.Int(t["orignStation"]), lang),
+            FromPlatform: Platform(t["originPlatform"]),
+            FromPlatformChanged: Json.Bool(t["originPlatformChanged"]) ? true : (bool?)null,
+            Departs: Json.LocalTime(t["departureTime"]) is { } d ? Clock(d) : null,
+            To: StationName(Json.Int(t["destinationStation"]), lang),
+            ToPlatform: Platform(t["destPlatform"]),
+            ToPlatformChanged: Json.Bool(t["destPlatformChanged"]) ? true : (bool?)null,
+            Arrives: Json.LocalTime(t["arrivalTime"]) is { } a ? Clock(a) : null,
+            Towards: lastStop is null ? null : StationName(lastStop, lang),
+            LastStopChanged: Json.Int(t["actualLastStationId"]) is not null ? true : (bool?)null,
+            DelayMinutes: delay != 0 ? delay : (int?)null,
+            Cancelled: Json.Bool(t["isCancelled"]) ? true : (bool?)null,
+            Accessible: Json.Bool(t["handicap"]) ? true : (bool?)null,
+            Stops: stops,
+            StopCount: Json.Items(t["stopStations"]).Count());
     }
 
-    private object StationOut(Station s, Language lang, double? score = null) => new
-    {
-        id = s.Id,
-        name = s.NameIn(lang),
-        english = lang == Language.English ? null : s.English,
-        hebrew = lang == Language.Hebrew ? null : s.Hebrew,
-        match = score is double sc && sc < 0.999 ? Math.Round(sc, 2) : (double?)null
-    };
+    private StationRef StationOut(Station s, Language lang, double? score = null) => new StationRef(
+        Id: s.Id,
+        Name: s.NameIn(lang),
+        English: lang == Language.English ? null : s.English,
+        Hebrew: lang == Language.Hebrew ? null : s.Hebrew,
+        Match: score is double sc && sc < 0.999 ? Math.Round(sc, 2) : (double?)null);
 
     private string StationName(int? id, Language lang) =>
         id is int i ? catalog.ById(i)?.NameIn(lang) ?? i.ToString(CultureInfo.InvariantCulture) : "?";
 
-    private sealed record Prices(double? Single, double? Daily, double? Monthly);
+    internal sealed record Prices(double? Single, double? Daily, double? Monthly);
+
+    internal sealed record StationSearch(string Query, List<StationRef> Matches, string? Note);
+
+    internal sealed record StationListItem(string Id, string Name);
+
+    internal sealed record TrainSearch(
+        StationRef From,
+        StationRef To,
+        StationRef? Via,
+        string Requested,
+        string? Note,
+        List<Journey> Journeys,
+        string Source);
+
+    internal sealed record ServiceUpdate(string? Title, string? Details, string? Link, string? Type, List<string> Stations);
+
+    internal sealed record StationWithoutDetails(StationRef Station, string Note);
+
+    internal sealed record StationDetails(
+        StationRef Station,
+        bool? Closed,
+        string? ClosedUntil,
+        string? ClosedNote,
+        string? About,
+        string? Info,
+        string? CarParking,
+        string? CarParkingCosts,
+        string? BikeParking,
+        string? BikeParkingCosts,
+        string? ElevatorsOutOfService,
+        List<StationEntrance> Entrances,
+        List<string> Accessibility,
+        List<string> Safety,
+        List<StationUpdate> Updates);
+
+    internal sealed record StationEntrance(
+        string? Name,
+        string? Address,
+        List<EntranceHours> Hours,
+        List<string> Services,
+        string? ElevatorsOutOfService);
+
+    internal sealed record EntranceHours(string? Days, string? Opens, string? Closes, string? Note);
+
+    internal sealed record StationUpdate(string? Title, string? Details, string? Link);
+
+    internal sealed record DiscountedPrices(string? Profile, double? Single, double? Daily, double? Monthly, string? Note);
+
+    internal sealed record Fare(
+        StationRef From,
+        StationRef To,
+        string Currency,
+        int? DistanceZone,
+        Prices FullPrice,
+        DiscountedPrices? Discounted,
+        string? UpdatedAt);
+
+    internal sealed record FareProfileList(string? UpdatedAt, List<FareProfile> Profiles);
+
+    internal sealed record FareProfile(int? Id, string? Name, DiscountPercents DiscountPercent, bool? AtTopUp, string? Note);
+
+    internal sealed record DiscountPercents(double? Single, double? Daily, double? Monthly);
+
+    internal sealed record TrainChange(string At, int? WaitMinutes);
+
+    internal sealed record Journey(
+        string Departs,
+        string Arrives,
+        string Duration,
+        List<TrainChange>? Changes,
+        bool Direct,
+        int? DelayMinutes,
+        bool? Cancelled,
+        List<TrainLeg> Trains);
+
+    internal sealed record TrainLeg(
+        int? TrainNumber,
+        string From,
+        int? FromPlatform,
+        bool? FromPlatformChanged,
+        string? Departs,
+        string To,
+        int? ToPlatform,
+        bool? ToPlatformChanged,
+        string? Arrives,
+        string? Towards,
+        bool? LastStopChanged,
+        int? DelayMinutes,
+        bool? Cancelled,
+        bool? Accessible,
+        List<TrainStop>? Stops,
+        int StopCount);
+
+    internal sealed record TrainStop(string Station, string? Arrives, string? Departs, int? Platform, bool? Cancelled);
+
+    internal sealed record StationRef(string Id, string Name, string? English, string? Hebrew, double? Match);
 }

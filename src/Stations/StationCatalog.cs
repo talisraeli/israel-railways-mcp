@@ -39,7 +39,7 @@ public sealed partial class StationCatalog
     {
         using Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("stations.json")
             ?? throw new InvalidOperationException("The embedded station list is missing.");
-        List<Station> stations = JsonSerializer.Deserialize<List<Station>>(stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+        List<Station> stations = JsonSerializer.Deserialize(stream, StationJson.Default.ListStation)
             ?? throw new InvalidOperationException("The embedded station list is empty.");
         return new StationCatalog(stations);
     }
